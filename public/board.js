@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  var $ = function (id) { return document.getElementById(id); };
+  var byId = function (id) { return document.getElementById(id); };
   var sid = decodeURIComponent((location.pathname.split('/')[2] || ''));
   var hm = location.hash.match(/[#&]k=([^&]+)/);
   var teacherKey = hm ? decodeURIComponent(hm[1]) : '';
@@ -21,13 +21,25 @@
   var presence = { teacher: 0, student: 0 };
 
   var mode = 'desk';
-  var stage = $('stage'), box = $('box'), img = $('img'), cv = $('cv');
+  var stage = byId('stage'), box = byId('box'), img = byId('img'), cv = byId('cv');
   var mainCtx = cv.getContext('2d');
-  var layers = {};
-  ['teacher', 'student'].forEach(function (a) {
-    var c = document.createElement('canvas');
-    layers[a] = { c: c, ctx: c.getContext('2d') };
-  });
+  // One transparent layer per author (the teacher and every student), so an eraser only cuts its own author's notes.
+  var layers = {}, layerOrder = [];
+  function ensureLayer(a) {
+    if (!layers[a]) {
+      var c = document.createElement('canvas'); c.width = cv.width; c.height = cv.height;
+      layers[a] = { c: c, ctx: c.getContext('2d') };
+      if (a === 'teacher') layerOrder.unshift(a); else layerOrder.push(a);
+    }
+    return layers[a];
+  }
+  ensureLayer('teacher');
+  var myAuthor = role === 'teacher' ? 'teacher' : '';
+  var STUDENT_COLORS = ['#1e88e5', '#43a047', '#fb8c00', '#8e24aa', '#00acc1', '#6d4c41', '#d81b60', '#546e7a'];
+  var colorPicked = false;
+  var clientId = (function () {
+    try { var v = localStorage.getItem('pb_cid'); if (!v) { v = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem('pb_cid', v); } return v; } catch (e) { return Math.random().toString(36).slice(2) + Date.now().toString(36); }
+  })();
 
   function rid() {
     var s = '';
@@ -37,7 +49,7 @@
   function skey(d, s) { return d + ':' + s; }
   function getDeck(id) { for (var i = 0; i < decks.length; i++) if (decks[i].id === id) return decks[i]; return null; }
   function toast(msg) {
-    var t = $('toast'); t.textContent = msg; t.classList.remove('hidden');
+    var t = byId('toast'); t.textContent = msg; t.classList.remove('hidden');
     clearTimeout(toast.t); toast.t = setTimeout(function () { t.classList.add('hidden'); }, 2500);
   }
 
@@ -105,18 +117,27 @@
   }
   function renderLayer(ctx, list, author, W, H) {
     ctx.clearRect(0, 0, W, H);
-    for (var i = 0; i < list.length; i++) if (list[i].author === author) drawStroke(ctx, list[i], W, H);
+    // The teacher's eraser also cuts through the student's layer (at its place in the stroke order).
+    for (var i = 0; i < list.length; i++) if (list[i].author === author || isTeacherEraser(list[i])) drawStroke(ctx, list[i], W, H);
   }
+  function isTeacherEraser(s) { return s.tool === 'eraser' && s.author === 'teacher'; }
+  // Layers a stroke paints on: the teacher's eraser touches every layer, everything else only its author's.
+  function layersOf(s) { ensureLayer(s.author); return isTeacherEraser(s) ? layerOrder.slice() : [s.author]; }
+  function redrawFor(s) { layersOf(s).forEach(redrawLayer); }
+  function tailFor(s, from) { layersOf(s).forEach(function (a) { drawPenTail(layers[a].ctx, s, from, cv.width, cv.height); }); }
   function composite() {
     mainCtx.clearRect(0, 0, cv.width, cv.height);
-    mainCtx.drawImage(layers.teacher.c, 0, 0);
-    mainCtx.drawImage(layers.student.c, 0, 0);
+    for (var i = 0; i < layerOrder.length; i++) mainCtx.drawImage(layers[layerOrder[i]].c, 0, 0);
   }
   function curList() { return strokes[skey(curDeck, curSlide)] || []; }
   function redrawLayer(author) {
-    renderLayer(layers[author].ctx, curList(), author, cv.width, cv.height);
+    renderLayer(ensureLayer(author).ctx, curList(), author, cv.width, cv.height);
   }
-  function redrawAll() { redrawLayer('teacher'); redrawLayer('student'); composite(); }
+  function redrawAll() {
+    curList().forEach(function (s) { ensureLayer(s.author); });
+    layerOrder.slice().forEach(redrawLayer);
+    composite();
+  }
 
   function layout() {
     var deck = getDeck(curDeck);
@@ -133,8 +154,7 @@
     var pw = Math.round(w * dpr), ph = Math.round(h * dpr);
     if (cv.width !== pw || cv.height !== ph) {
       cv.width = pw; cv.height = ph;
-      layers.teacher.c.width = layers.student.c.width = pw;
-      layers.teacher.c.height = layers.student.c.height = ph;
+      layerOrder.forEach(function (a) { layers[a].c.width = pw; layers[a].c.height = ph; });
       redrawAll();
     }
   }
@@ -161,10 +181,10 @@
   function updateNavUI() {
     var deck = getDeck(curDeck);
     var total = deck ? deck.slideCount : 0;
-    $('slideLabel').innerHTML = '<span class="lw">Слайд </span>' + (deck ? curSlide + 1 : '–') + ' / ' + (deck ? total : '–');
-    $('prevBtn').disabled = !deck || curSlide <= 0;
-    $('nextBtn').disabled = !deck || curSlide >= total - 1;
-    var sel = $('deckSel');
+    byId('slideLabel').innerHTML = '<span class="lw">Слайд </span>' + (deck ? curSlide + 1 : '–') + ' / ' + (deck ? total : '–');
+    byId('prevBtn').disabled = !deck || curSlide <= 0;
+    byId('nextBtn').disabled = !deck || curSlide >= total - 1;
+    var sel = byId('deckSel');
     sel.classList.toggle('hidden', decks.length < 2);
     if (sel.options.length !== decks.length) {
       sel.innerHTML = '';
@@ -174,15 +194,15 @@
     }
     sel.value = curDeck || '';
     if (role === 'student') {
-      var fb = $('followBtn');
+      var fb = byId('followBtn');
       fb.classList.toggle('active', follow);
       fb.textContent = mode !== 'desk' ? (follow ? 'Слідую ✓' : 'Слідувати') : (follow ? 'Слідувати за вчителем: увімк.' : 'Слідувати за вчителем: вимк.');
       var away = !follow;
-      $('teacherAt').classList.toggle('hidden', !away);
-      $('toTeacher').classList.toggle('hidden', !away);
+      byId('teacherAt').classList.toggle('hidden', !away);
+      byId('toTeacher').classList.toggle('hidden', !away);
       if (away) {
         var same = teacherDeck === curDeck;
-        $('teacherAt').textContent = 'Вчитель на слайді ' + (teacherSlide + 1) + (same ? '' : ' (інша презентація)');
+        byId('teacherAt').textContent = 'Вчитель на слайді ' + (teacherSlide + 1) + (same ? '' : ' (інша презентація)');
       }
     }
   }
@@ -202,11 +222,11 @@
     if (teacherDeck) showSlide(teacherDeck, teacherSlide);
     updateNavUI();
   }
-  $('prevBtn').onclick = function () { step(-1); };
-  $('nextBtn').onclick = function () { step(1); };
-  $('followBtn').onclick = function () { if (follow) { follow = false; updateNavUI(); } else goTeacher(); };
-  $('toTeacher').onclick = goTeacher;
-  $('deckSel').onchange = function () {
+  byId('prevBtn').onclick = function () { step(-1); };
+  byId('nextBtn').onclick = function () { step(1); };
+  byId('followBtn').onclick = function () { if (follow) { follow = false; updateNavUI(); } else goTeacher(); };
+  byId('toTeacher').onclick = goTeacher;
+  byId('deckSel').onchange = function () {
     var id = this.value;
     if (role === 'teacher') {
       teacherDeck = id; teacherSlide = 0; showSlide(id, 0); send({ t: 'goto', deck: id, slide: 0 });
@@ -259,14 +279,14 @@
     try { cv.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ }
     var p = pos(e), shape = !!SHAPES[tool];
     var s = {
-      id: rid(), author: role, tool: tool, color: color,
+      id: rid(), author: myAuthor || role, tool: tool, color: color,
       width: tool === 'eraser' ? WIDTHS[wIdx] * 4 : WIDTHS[wIdx],
       points: shape ? [p, p.slice()] : [p]
     };
     drawing = { s: s, deck: curDeck, slide: curSlide, pid: e.pointerId, sent: s.points.length, timer: null, shape: shape, shift: e.shiftKey };
     listFor(curDeck, curSlide, true).push(s);
     send({ t: 'begin', deck: curDeck, slide: curSlide, stroke: { id: s.id, tool: s.tool, color: s.color, width: s.width, points: s.points.map(function (q) { return q.slice(); }) } });
-    if (shape) redrawLayer(role); else drawPenTail(layers[role].ctx, s, 0, cv.width, cv.height);
+    if (shape) redrawFor(s); else tailFor(s, 0);
     composite();
   });
   cv.addEventListener('pointermove', function (e) {
@@ -280,7 +300,7 @@
       if (!evs || !evs.length) evs = [e];
       var from = s.points.length;
       for (var i = 0; i < evs.length; i++) s.points.push(pos(evs[i]));
-      drawPenTail(layers[role].ctx, s, from, cv.width, cv.height);
+      tailFor(s, from);
       composite();
       schedule();
     }
@@ -290,7 +310,7 @@
     d.lastP = p;
     var s = d.s;
     s.points = [s.points[0], constrain(s.tool, s.points[0], p, d.shift)];
-    redrawLayer(role); composite(); schedule();
+    redrawLayer(drawing.s.author); composite(); schedule();
   }
   function schedule() {
     if (drawing.timer) return;
@@ -333,17 +353,17 @@
   Array.prototype.forEach.call(document.querySelectorAll('[data-tool]'), function (b) { b.onclick = function () { setTool(b.dataset.tool); }; });
   var colorInp = document.createElement('input'); colorInp.type = 'color'; colorInp.value = color; colorInp.title = 'Свій колір';
   function setColor(c) {
-    color = c; colorInp.value = c; $('curSw').style.background = c;
+    color = c; colorInp.value = c; byId('curSw').style.background = c;
     Array.prototype.forEach.call(document.querySelectorAll('.sw'), function (b) { b.classList.toggle('active', b.dataset.c === c); });
     if (tool === 'eraser') setTool('pen');
   }
   COLORS.forEach(function (c) {
     var b = document.createElement('button'); b.className = 'sw'; b.dataset.c = c; b.style.background = c; b.title = c;
-    b.onclick = function () { setColor(c); };
-    $('colors').appendChild(b);
+    b.onclick = function () { colorPicked = true; setColor(c); };
+    byId('colors').appendChild(b);
   });
-  colorInp.oninput = function () { setColor(colorInp.value); };
-  $('colors').appendChild(colorInp);
+  colorInp.oninput = function () { colorPicked = true; setColor(colorInp.value); };
+  byId('colors').appendChild(colorInp);
   setColor(color);
   Array.prototype.forEach.call(document.querySelectorAll('[data-w]'), function (b) {
     b.onclick = function () {
@@ -352,17 +372,22 @@
     };
   });
   function undo() { if (curDeck) send({ t: 'undo', deck: curDeck, slide: curSlide }); }
-  $('undoBtn').onclick = undo;
-  $('clearBtn').onclick = function () { if (curDeck) send({ t: 'clear', deck: curDeck, slide: curSlide }); };
+  byId('undoBtn').onclick = undo;
+  byId('clearBtn').onclick = function () { if (curDeck) send({ t: 'clear', deck: curDeck, slide: curSlide }); };
 
   document.addEventListener('keydown', function (e) {
     var tg = e.target && e.target.tagName;
-    if (tg === 'INPUT' || tg === 'SELECT' || tg === 'TEXTAREA') return;
-    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
+    // Ignore typing in text fields only (a colour picker keeps focus after use and must not block shortcuts).
+    if ((tg === 'INPUT' && e.target.type !== 'color') || tg === 'SELECT' || tg === 'TEXTAREA') return;
+    // e.code is the physical key, so Ctrl+Z works with the Ukrainian layout too (there e.key is 'я').
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.code === 'KeyZ' || e.key.toLowerCase() === 'z')) { e.preventDefault(); undo(); return; }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'PageDown') { e.preventDefault(); step(1); }
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'PageUp') { e.preventDefault(); step(-1); }
-    else if (TOOLKEYS[e.key.toLowerCase()]) setTool(TOOLKEYS[e.key.toLowerCase()]);
+    else {
+      var k = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3).toLowerCase() : e.key.toLowerCase();
+      if (TOOLKEYS[k]) setTool(TOOLKEYS[k]);
+    }
   });
 
   /* ---------- network ---------- */
@@ -370,14 +395,14 @@
   function connect() {
     if (expired) return;
     var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    ws = new WebSocket(proto + '//' + location.host + '/ws?s=' + encodeURIComponent(sid) + '&k=' + encodeURIComponent(teacherKey));
-    ws.onopen = function () { backoff = 1000; connected = true; document.body.classList.remove('offline'); $('connBadge').classList.add('hidden'); };
+    ws = new WebSocket(proto + '//' + location.host + '/ws?s=' + encodeURIComponent(sid) + '&k=' + encodeURIComponent(teacherKey) + '&c=' + encodeURIComponent(clientId));
+    ws.onopen = function () { backoff = 1000; connected = true; document.body.classList.remove('offline'); byId('connBadge').classList.add('hidden'); };
     ws.onmessage = function (ev) { var m; try { m = JSON.parse(ev.data); } catch (x) { return; } handle(m); };
     ws.onclose = function () {
       connected = false; document.body.classList.add('offline');
       if (drawing) drawing = null;
       if (expired) return;
-      $('connBadge').classList.remove('hidden');
+      byId('connBadge').classList.remove('hidden');
       setTimeout(connect, backoff);
       backoff = Math.min(5000, backoff + 1000);
     };
@@ -386,7 +411,8 @@
   function handle(m) {
     switch (m.t) {
       case 'init': {
-        role = m.role; document.body.dataset.role = role;
+        role = m.role; document.body.dataset.role = role; myAuthor = m.author || role;
+        if (role === 'student' && !colorPicked) setColor(STUDENT_COLORS[(m.colorIdx || 0) % STUDENT_COLORS.length]);
         decks = m.session.decks || [];
         strokes = m.strokes || {};
         teacherDeck = m.session.currentDeck; teacherSlide = m.session.currentSlide || 0;
@@ -404,7 +430,7 @@
         break;
       case 'deck':
         decks = m.decks || decks; teacherDeck = m.currentDeck; teacherSlide = m.currentSlide || 0;
-        follow = true; $('deckSel').innerHTML = '';
+        follow = true; byId('deckSel').innerHTML = '';
         showSlide(teacherDeck, teacherSlide);
         break;
       case 'begin': {
@@ -412,7 +438,7 @@
         if (findStroke(m.deck, m.slide, m.stroke.id)) break;
         var s = m.stroke; l.push(s);
         if (isCurrent(m.deck, m.slide)) {
-          if (SHAPES[s.tool]) redrawLayer(s.author); else drawPenTail(layers[s.author].ctx, s, 0, cv.width, cv.height);
+          if (SHAPES[s.tool]) redrawFor(s); else tailFor(s, 0);
           composite();
         }
         break;
@@ -421,63 +447,63 @@
         var st = findStroke(m.deck, m.slide, m.id); if (!st) break;
         var from = st.points.length;
         for (var i = 0; i < m.points.length; i++) st.points.push(m.points[i]);
-        if (isCurrent(m.deck, m.slide)) { drawPenTail(layers[st.author].ctx, st, from, cv.width, cv.height); composite(); }
+        if (isCurrent(m.deck, m.slide)) { tailFor(st, from); composite(); }
         break;
       }
       case 'replace': {
         var sr = findStroke(m.deck, m.slide, m.id); if (!sr) break;
         sr.points = m.points;
-        if (isCurrent(m.deck, m.slide)) { redrawLayer(sr.author); composite(); }
+        if (isCurrent(m.deck, m.slide)) { redrawFor(sr); composite(); }
         break;
       }
       case 'remove': {
         var k = skey(m.deck, m.slide), lst = strokes[k]; if (!lst) break;
-        var au = null;
-        strokes[k] = lst.filter(function (x) { if (x.id === m.id) { au = x.author; return false; } return true; });
+        var gone = null;
+        strokes[k] = lst.filter(function (x) { if (x.id === m.id) { gone = x; return false; } return true; });
         if (drawing && drawing.s.id === m.id) drawing = null;
-        if (au && isCurrent(m.deck, m.slide)) { redrawLayer(au); composite(); }
+        if (gone && isCurrent(m.deck, m.slide)) { redrawFor(gone); composite(); }
         break;
       }
       case 'clear': {
         var k2 = skey(m.deck, m.slide);
         if (strokes[k2]) strokes[k2] = strokes[k2].filter(function (x) { return x.author !== m.author; });
         if (drawing && drawing.s.author === m.author && drawing.deck === m.deck && drawing.slide === m.slide) drawing = null;
-        if (isCurrent(m.deck, m.slide)) { redrawLayer(m.author); composite(); }
+        if (isCurrent(m.deck, m.slide)) { if (m.author === 'teacher') redrawAll(); else { redrawLayer(m.author); composite(); } }
         break;
       }
       case 'expired':
-        expired = true; $('expired').classList.remove('hidden'); try { ws.close(); } catch (x) { /* ignore */ }
+        expired = true; byId('expired').classList.remove('hidden'); try { ws.close(); } catch (x) { /* ignore */ }
         break;
     }
   }
   function applyPresence() {
     var on = role === 'teacher' ? presence.student > 0 : presence.teacher > 0;
-    $('pdot').classList.toggle('on', on);
-    $('ptext').textContent = role === 'teacher' ? (on ? 'Учень онлайн' : 'Учень не підключений') : (on ? 'Вчитель онлайн' : 'Вчитель не підключений');
+    byId('pdot').classList.toggle('on', on);
+    byId('ptext').textContent = role === 'teacher' ? (on ? (presence.student > 1 ? 'Учнів онлайн: ' + presence.student : 'Учень онлайн') : 'Учень не підключений') : (on ? 'Вчитель онлайн' : 'Вчитель не підключений');
   }
 
   /* ---------- teacher: link + upload ---------- */
   function setupLinkBox() {
-    var inp = $('linkInp');
+    var inp = byId('linkInp');
     function fill(origin, hint) {
       inp.value = origin + '/s/' + sid;
-      $('linkHint').classList.toggle('hidden', !hint);
+      byId('linkHint').classList.toggle('hidden', !hint);
     }
     fill(location.origin, false);
     fetch('/api/public-url').then(function (r) { return r.json(); }).then(function (j) {
       if (j && j.url) fill(String(j.url).replace(/\/$/, ''), false); else fill(location.origin, true);
     }).catch(function () { fill(location.origin, true); });
-    $('copyBtn').onclick = function () {
+    byId('copyBtn').onclick = function () {
       function ok() { toast(mode === 'desk' ? 'Посилання скопійовано' : 'Скопійовано'); }
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(inp.value).then(ok, fallback); else fallback();
       function fallback() { inp.select(); try { document.execCommand('copy'); ok(); } catch (x) { /* ignore */ } }
     };
-    $('linkMini').onclick = $('menuLink').onclick = function () { closePops(); $('copyBtn').onclick(); };
-    $('uploadBtn').onclick = function () { closePops(); $('deckFile').click(); };
-    $('deckFile').onchange = function () {
+    byId('linkMini').onclick = byId('menuLink').onclick = function () { closePops(); byId('copyBtn').onclick(); };
+    byId('uploadBtn').onclick = function () { closePops(); byId('deckFile').click(); };
+    byId('deckFile').onchange = function () {
       var f = this.files[0]; this.value = '';
       if (!f) return;
-      var b = $('uploadBtn'), old = b.textContent;
+      var b = byId('uploadBtn'), old = b.textContent;
       b.disabled = true; b.innerHTML = '<span class="spin"></span>Конвертація…';
       fetch('/api/sessions/' + encodeURIComponent(sid) + '/decks?key=' + encodeURIComponent(teacherKey), {
         method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(f.name) }, body: f
@@ -486,7 +512,7 @@
         .then(function () { b.disabled = false; b.textContent = old; });
     };
   }
-  if (teacherKey) setupLinkBox(); else $('linkbox').classList.add('hidden');
+  if (teacherKey) setupLinkBox(); else byId('linkbox').classList.add('hidden');
   document.body.dataset.role = role;
 
   /* ---------- PDF export ---------- */
@@ -501,7 +527,7 @@
     return a;
   }
   function exportPdf() {
-    var btn = $('pdfBtn'), old = btn.textContent;
+    var btn = byId('pdfBtn'), old = btn.textContent;
     var jobs = [];
     decks.forEach(function (d) { for (var i = 0; i < d.slideCount; i++) jobs.push({ d: d, i: i }); });
     if (!jobs.length) return;
@@ -518,7 +544,9 @@
         ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
         ctx.drawImage(im, 0, 0, W, H);
         var list = strokes[skey(j.d.id, j.i)] || [];
-        ['teacher', 'student'].forEach(function (a) {
+        var authors = ['teacher'];
+        list.forEach(function (x) { if (authors.indexOf(x.author) < 0) authors.push(x.author); });
+        authors.forEach(function (a) {
           var lc = document.createElement('canvas'); lc.width = W; lc.height = H;
           renderLayer(lc.getContext('2d'), list, a, W, H);
           ctx.drawImage(lc, 0, 0);
@@ -538,7 +566,7 @@
     }).catch(function () { toast('Не вдалося створити PDF'); })
       .then(function () { btn.disabled = false; btn.textContent = old; });
   }
-  $('pdfBtn').onclick = exportPdf;
+  byId('pdfBtn').onclick = exportPdf;
 
   /* ---------- mobile: modes, popovers, floating panel ---------- */
   var mqLand = window.matchMedia('(orientation: landscape) and (max-height: 500px)');
@@ -552,10 +580,10 @@
   function restoreAll() {
     while (moved.length) { var m = moved.pop(); m.ph.parentNode.insertBefore(m.el, m.ph); m.ph.remove(); }
   }
-  function closePops() { $('colorPop').classList.add('hidden'); $('menuPop').classList.add('hidden'); }
+  function closePops() { byId('colorPop').classList.add('hidden'); byId('menuPop').classList.add('hidden'); }
   function setPanel(on) {
     document.body.classList.toggle('panel-open', on);
-    $('panelBtn').innerHTML = on ? '&#10005;' : '&#9998;';
+    byId('panelBtn').innerHTML = on ? '&#10005;' : '&#9998;';
     if (!on) closePops();
   }
   function togglePop(pop, anchor) {
@@ -576,18 +604,18 @@
     closePops();
     restoreAll();
     if (nm !== 'desk') {
-      moveInto($('colors'), $('colorPop')); moveInto($('widths'), $('colorPop'));
-      var mp = $('menuPop');
-      ['clearBtn', 'pdfBtn', 'uploadBtn'].forEach(function (id) { moveInto($(id), mp); });
+      moveInto(byId('colors'), byId('colorPop')); moveInto(byId('widths'), byId('colorPop'));
+      var mp = byId('menuPop');
+      ['clearBtn', 'pdfBtn', 'uploadBtn'].forEach(function (id) { moveInto(byId(id), mp); });
       moveInto(document.querySelector('.status'), mp);
     }
     setPanel(false);
     updateNavUI(); layout();
   }
-  $('colorBtn').onclick = function () { togglePop($('colorPop'), $('colorBtn')); };
-  $('menuBtn').onclick = function () { togglePop($('menuPop'), $('menuBtn')); };
-  $('panelBtn').onclick = function () { setPanel(!document.body.classList.contains('panel-open')); };
-  ['clearBtn', 'pdfBtn'].forEach(function (id) { $(id).addEventListener('click', closePops); });
+  byId('colorBtn').onclick = function () { togglePop(byId('colorPop'), byId('colorBtn')); };
+  byId('menuBtn').onclick = function () { togglePop(byId('menuPop'), byId('menuBtn')); };
+  byId('panelBtn').onclick = function () { setPanel(!document.body.classList.contains('panel-open')); };
+  ['clearBtn', 'pdfBtn'].forEach(function (id) { byId(id).addEventListener('click', closePops); });
   document.addEventListener('pointerdown', function (e) {
     if (e.target.closest && !e.target.closest('.pop, #colorBtn, #menuBtn')) closePops();
   }, true);
@@ -596,8 +624,8 @@
   var fsReq = de.requestFullscreen || de.webkitRequestFullscreen;
   function fsEl() { return document.fullscreenElement || document.webkitFullscreenElement; }
   if (fsReq) {
-    $('fsBtn').classList.remove('hidden');
-    $('fsBtn').onclick = function () {
+    byId('fsBtn').classList.remove('hidden');
+    byId('fsBtn').onclick = function () {
       if (fsEl()) { (document.exitFullscreen || document.webkitExitFullscreen).call(document); return; }
       var p = fsReq.call(de);
       Promise.resolve(p).then(function () {

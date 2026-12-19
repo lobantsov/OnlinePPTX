@@ -62,6 +62,15 @@ function rateLimited(ip) {
 }
 
 // Stream the request body into a temp .pptx file, enforcing the size limit.
+function readSmallBody(req, limit = 64 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on('data', (c) => { size += c.length; if (size > limit) { reject(new Error('too large')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
 function receiveBody(req, dest) {
   return new Promise((resolve, reject) => {
     const declared = Number(req.headers['content-length']);
@@ -216,6 +225,33 @@ async function handle(req, res) {
     }
   }
 
+  // Teacher's session list: the browser sends the (id, key) pairs it remembers, the server answers only for valid ones.
+  if (req.method === 'POST' && p === '/api/my-sessions') {
+    let list;
+    try { list = JSON.parse(await readSmallBody(req)); } catch { return sendError(res, 400, 'Некоректний запит'); }
+    if (!Array.isArray(list)) return sendError(res, 400, 'Некоректний запит');
+    const out = [];
+    for (const it of list.slice(0, 50)) {
+      const s = it && typeof it.id === 'string' ? store.get(it.id) : null;
+      if (!s || it.k !== s.teacherKey) continue;
+      const online = { teacher: 0, student: 0 };
+      for (const w of sockets.get(s.id) || []) online[w.role] = (online[w.role] || 0) + 1;
+      out.push({ id: s.id, createdAt: s.createdAt, expiresAt: s.expiresAt, decks: s.decks.map((d) => d.name), online });
+    }
+    return sendJson(res, 200, { sessions: out });
+  }
+
+  // Teacher deletes a session: data on disk is removed, connected clients are told it ended.
+  if (req.method === 'DELETE' && (m = /^\/api\/sessions\/([\w-]+)$/.exec(p))) {
+    const s = store.get(m[1]);
+    if (!s) return sendError(res, 404, 'Сесія завершилась або не існує');
+    if (url.searchParams.get('key') !== s.teacherKey) return sendError(res, 403, 'Немає доступу');
+    store.remove(s.id);
+    for (const ws of sockets.get(s.id) || []) { try { ws.send(JSON.stringify({ t: 'expired' })); ws.close(); } catch { /* ignore */ } }
+    sockets.delete(s.id);
+    return sendJson(res, 200, { ok: true });
+  }
+
   sendError(res, 404, 'Не знайдено');
 }
 
@@ -266,7 +302,7 @@ function handleMessage(ws, s, msg) {
       const points = cleanPoints(st.points, SHAPES.has(st.tool) ? 2 : MAX_POINTS);
       if (!points || (SHAPES.has(st.tool) && points.length !== 2)) return;
       if (list.some((x) => x.id === st.id)) return;
-      const stroke = { id: st.id, author: ws.role, tool: st.tool, color: st.color, width: st.width, points };
+      const stroke = { id: st.id, author: ws.author, tool: st.tool, color: st.color, width: st.width, points };
       list.push(stroke);
       store.save(s);
       broadcast(sid, { t: 'begin', deck: msg.deck, slide: msg.slide, stroke }, ws);
@@ -274,7 +310,7 @@ function handleMessage(ws, s, msg) {
     }
     case 'append': {
       const list = slideStrokes(s, msg, false);
-      const stroke = list && list.find((x) => x.id === msg.id && x.author === ws.role);
+      const stroke = list && list.find((x) => x.id === msg.id && x.author === ws.author);
       if (!stroke || SHAPES.has(stroke.tool)) return;
       const points = cleanPoints(msg.points, MAX_POINTS);
       if (!points || stroke.points.length + points.length > MAX_POINTS) return;
@@ -285,7 +321,7 @@ function handleMessage(ws, s, msg) {
     }
     case 'replace': {
       const list = slideStrokes(s, msg, false);
-      const stroke = list && list.find((x) => x.id === msg.id && x.author === ws.role);
+      const stroke = list && list.find((x) => x.id === msg.id && x.author === ws.author);
       if (!stroke || !SHAPES.has(stroke.tool)) return;
       const points = cleanPoints(msg.points, 2);
       if (!points || points.length !== 2) return;
@@ -296,7 +332,7 @@ function handleMessage(ws, s, msg) {
     }
     case 'end': {
       const list = slideStrokes(s, msg, false);
-      if (!list || !list.some((x) => x.id === msg.id && x.author === ws.role)) return;
+      if (!list || !list.some((x) => x.id === msg.id && x.author === ws.author)) return;
       store.save(s);
       broadcast(sid, { t: 'end', deck: msg.deck, slide: msg.slide, id: msg.id }, ws);
       break;
@@ -305,7 +341,7 @@ function handleMessage(ws, s, msg) {
       const list = slideStrokes(s, msg, false);
       if (!list) return;
       for (let i = list.length - 1; i >= 0; i--) {
-        if (list[i].author === ws.role) {
+        if (list[i].author === ws.author) {
           const [removed] = list.splice(i, 1);
           store.save(s);
           broadcast(sid, { t: 'remove', deck: msg.deck, slide: msg.slide, id: removed.id });
@@ -318,9 +354,9 @@ function handleMessage(ws, s, msg) {
       const list = slideStrokes(s, msg, false);
       if (!list) return;
       const key = msg.deck + ':' + msg.slide;
-      s.strokes[key] = list.filter((x) => x.author !== ws.role);
+      s.strokes[key] = list.filter((x) => x.author !== ws.author);
       store.save(s);
-      broadcast(sid, { t: 'clear', deck: msg.deck, slide: msg.slide, author: ws.role });
+      broadcast(sid, { t: 'clear', deck: msg.deck, slide: msg.slide, author: ws.author });
       break;
     }
     case 'goto': {
@@ -349,10 +385,25 @@ function onConnection(ws, url) {
   const k = url.searchParams.get('k') || '';
   ws.role = k && k === s.teacherKey ? 'teacher' : 'student';
   ws.clientId = crypto.randomBytes(4).toString('hex');
+  // Every student gets their own author id (derived from a browser-held random id, so reloads keep their notes)
+  // and a stable colour slot; the raw id is never shared with other participants.
+  let colorIdx = 0;
+  if (ws.role === 'teacher') {
+    ws.author = 'teacher';
+  } else {
+    const raw = /^[\w-]{8,64}$/.test(url.searchParams.get('c') || '') ? url.searchParams.get('c') : crypto.randomBytes(8).toString('hex');
+    ws.author = 's-' + crypto.createHash('sha256').update(s.id + raw).digest('hex').slice(0, 10);
+    s.students = s.students || {};
+    if (!(ws.author in s.students)) {
+      s.students[ws.author] = Object.keys(s.students).length;
+      store.save(s);
+    }
+    colorIdx = s.students[ws.author];
+  }
   if (!sockets.has(s.id)) sockets.set(s.id, new Set());
   sockets.get(s.id).add(ws);
 
-  ws.send(JSON.stringify({ t: 'init', role: ws.role, session: sessionInfo(s), strokes: s.strokes }));
+  ws.send(JSON.stringify({ t: 'init', role: ws.role, author: ws.author, colorIdx, session: sessionInfo(s), strokes: s.strokes }));
   broadcastPresence(s.id);
 
   ws.on('message', (data) => {

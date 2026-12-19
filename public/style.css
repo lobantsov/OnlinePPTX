@@ -99,3 +99,4 @@ body.offline #menuBtn{border-color:var(--bad);color:var(--bad)}
   body.panel-open .fabbtn{background:rgba(30,36,48,.9)}
   .toast{bottom:16px}
 }
+.recent li{display:flex;align-items:center;gap:6px;flex-wrap:wrap;list-style:none}.recent ul{padding-left:0}.recent .meta{color:var(--muted);font-size:13px}.btn.danger{min-height:30px;padding:0 10px;margin-left:auto;color:var(--bad);border-color:#f0c4c2;font-size:13px}.btn.danger:hover{background:#fdeceb}

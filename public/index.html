@@ -23,26 +23,50 @@
 </div>
 <script>
 (function(){
-  var file=null, $=function(i){return document.getElementById(i)};
+  var file=null, byId=function(i){return document.getElementById(i)};
   function pick(f){
-    if(!f)return; file=f; $('fname').textContent=f.name; $('go').disabled=false; $('err').textContent='';
+    if(!f)return; file=f; byId('fname').textContent=f.name; byId('go').disabled=false; byId('err').textContent='';
   }
   // Teacher's own sessions, kept only in this browser, so the teacher can return to a board after closing the tab.
   var DAY=24*3600*1000;
   function loadRecent(){try{return JSON.parse(localStorage.getItem('pb_recent')||'[]').filter(function(r){return Date.now()-r.t<DAY})}catch(e){return []}}
   function saveRecent(r){var l=loadRecent();l.unshift(r);try{localStorage.setItem('pb_recent',JSON.stringify(l.slice(0,20)))}catch(e){}}
-  (function(){var l=loadRecent();if(!l.length)return;$('recent').classList.remove('hidden');
-    l.forEach(function(r){var li=document.createElement('li'),a=document.createElement('a');
-      a.href='/s/'+r.id+'#k='+r.k;a.textContent=r.name+' \u00b7 '+new Date(r.t).toLocaleString('uk-UA',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
-      li.appendChild(a);$('recentList').appendChild(li);});})();
-  $('file').addEventListener('change',function(){pick(this.files[0])});
-  var drop=$('drop');
+  function fmt(t){return new Date(t).toLocaleString('uk-UA',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}
+  function renderRecent(){
+    var local=loadRecent(); if(!local.length){byId('recent').classList.add('hidden');return;}
+    fetch('/api/my-sessions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(local.map(function(r){return {id:r.id,k:r.k}}))})
+      .then(function(r){return r.json()}).then(function(j){
+        var alive={}; (j.sessions||[]).forEach(function(s){alive[s.id]=s});
+        // forget sessions that no longer exist on the server (expired or deleted)
+        var keep=local.filter(function(r){return alive[r.id]});
+        try{localStorage.setItem('pb_recent',JSON.stringify(keep))}catch(e){}
+        var ul=byId('recentList'); ul.innerHTML='';
+        byId('recent').classList.toggle('hidden',!keep.length);
+        keep.forEach(function(r){
+          var sv=alive[r.id], li=document.createElement('li'), a=document.createElement('a'), btn=document.createElement('button'), meta=document.createElement('span');
+          a.href='/s/'+r.id+'#k='+r.k; a.textContent=(sv.decks[sv.decks.length-1]||r.name);
+          meta.className='meta'; meta.textContent=' \u00b7 '+fmt(sv.createdAt)+(sv.online.student?' \u00b7 \u0443\u0447\u0435\u043d\u044c \u043e\u043d\u043b\u0430\u0439\u043d':'');
+          btn.className='btn danger'; btn.textContent='Видалити'; btn.type='button';
+          btn.onclick=function(){
+            if(!confirm('Видалити сесію \u00ab'+a.textContent+'\u00bb разом зі слайдами й нотатками? Це не можна скасувати.'))return;
+            btn.disabled=true;
+            fetch('/api/sessions/'+encodeURIComponent(r.id)+'?key='+encodeURIComponent(r.k),{method:'DELETE'})
+              .then(function(x){if(!x.ok&&x.status!==404)throw new Error()}).then(renderRecent)
+              .catch(function(){btn.disabled=false;byId('err').textContent='Не вдалося видалити сесію'});
+          };
+          li.appendChild(a); li.appendChild(meta); li.appendChild(btn); ul.appendChild(li);
+        });
+      }).catch(function(){});
+  }
+  renderRecent();
+  byId('file').addEventListener('change',function(){pick(this.files[0])});
+  var drop=byId('drop');
   ['dragover','dragenter'].forEach(function(e){drop.addEventListener(e,function(ev){ev.preventDefault();drop.classList.add('drag')})});
   ['dragleave','drop'].forEach(function(e){drop.addEventListener(e,function(ev){ev.preventDefault();drop.classList.remove('drag')})});
   drop.addEventListener('drop',function(ev){var f=ev.dataTransfer.files[0];if(f)pick(f)});
-  $('go').addEventListener('click',function(){
+  byId('go').addEventListener('click',function(){
     if(!file)return;
-    $('go').disabled=true; $('busy').classList.remove('hidden'); $('err').textContent='';
+    byId('go').disabled=true; byId('busy').classList.remove('hidden'); byId('err').textContent='';
     fetch('/api/sessions',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Filename':encodeURIComponent(file.name)},body:file})
       .then(function(r){return r.json().catch(function(){return {}}).then(function(j){return {ok:r.ok,j:j}})})
       .then(function(x){
@@ -51,8 +75,8 @@
         location.href='/s/'+x.j.id+'#k='+x.j.teacherKey;
       })
       .catch(function(e){
-        $('err').textContent=e.message||'Помилка з\u2019єднання';
-        $('busy').classList.add('hidden'); $('go').disabled=false;
+        byId('err').textContent=e.message||'Помилка з\u2019єднання';
+        byId('busy').classList.add('hidden'); byId('go').disabled=false;
       });
   });
 })();
