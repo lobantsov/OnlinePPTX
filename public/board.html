@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Дошка для уроку</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="board" data-role="student">
+<div class="linkbox teacher-only" id="linkbox">
+  <b>Посилання для учня:</b>
+  <input type="text" id="linkInp" readonly>
+  <button class="btn" id="copyBtn">Копіювати</button>
+  <button class="btn mob-only" id="linkMini">Посилання для учня</button>
+  <span class="hint hidden" id="linkHint">Тунель не знайдено — учень не зможе підключитися ззовні</span>
+</div>
+<div class="topbar">
+  <div class="group" id="tools">
+    <button class="btn active" data-tool="pen" title="Олівець (P)"><svg viewBox="0 0 24 24"><path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/></svg></button>
+    <button class="btn" data-tool="eraser" title="Гумка (E)"><svg viewBox="0 0 24 24"><path d="M4 16l9-10 7 6-6 8H8z"/><path d="M9 11l6 5"/></svg></button>
+    <button class="btn" data-tool="line" title="Лінія (L)"><svg viewBox="0 0 24 24"><path d="M5 19L19 5"/></svg></button>
+    <button class="btn" data-tool="arrow" title="Стрілка (A)"><svg viewBox="0 0 24 24"><path d="M5 19L19 5M9 5h10v10"/></svg></button>
+    <button class="btn" data-tool="rect" title="Прямокутник (R)"><svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12"/></svg></button>
+    <button class="btn" data-tool="ellipse" title="Еліпс (O)"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="9" ry="6"/></svg></button>
+    <button class="btn" data-tool="triangle" title="Трикутник (T)"><svg viewBox="0 0 24 24"><path d="M12 5l8 14H4z"/></svg></button>
+    <button class="btn" data-tool="rtriangle" title="Прямокутний трикутник"><svg viewBox="0 0 24 24"><path d="M5 5v14h14z"/></svg></button>
+  </div>
+  <div class="sep"></div>
+  <div class="group mob-only"><button class="btn" id="colorBtn" title="Колір і товщина"><span class="cur" id="curSw"></span></button></div>
+  <div class="group" id="colors"></div>
+  <div class="sep"></div>
+  <div class="group" id="widths">
+    <button class="btn wbtn" data-w="0" title="Тонка"><span class="dot" style="width:4px;height:4px"></span></button>
+    <button class="btn wbtn active" data-w="1" title="Середня"><span class="dot" style="width:8px;height:8px"></span></button>
+    <button class="btn wbtn" data-w="2" title="Товста"><span class="dot" style="width:14px;height:14px"></span></button>
+  </div>
+  <div class="sep"></div>
+  <div class="group">
+    <button class="btn" id="undoBtn" title="Скасувати (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 8H4V3"/><path d="M4 8a9 9 0 1 1 2 9"/></svg></button>
+    <button class="btn mob-only" id="menuBtn" title="Ще">&#8943;</button>
+    <button class="btn" id="clearBtn">Очистити мої нотатки</button>
+    <button class="btn" id="pdfBtn">Експорт PDF</button>
+    <button class="btn teacher-only" id="uploadBtn">Завантажити іншу презентацію</button>
+    <input type="file" id="deckFile" accept=".pptx" class="hidden">
+  </div>
+  <div class="spacer"></div>
+  <div class="status"><span class="badge hidden" id="connBadge">Перепідключення…</span>
+    <span class="pdot" id="pdot"></span><span id="ptext"></span>
+</div>
+</div>
+<div id="stage"><div id="box"><img id="img" alt="" draggable="false"><canvas id="cv"></canvas></div></div>
+<div class="bottombar">
+  <button class="btn" id="prevBtn" title="Попередній (←)"><span class="ic">&#9664;</span><span class="lbl"> Назад</span></button>
+  <span class="slidelabel" id="slideLabel">Слайд – / –</span>
+  <button class="btn" id="nextBtn" title="Наступний (→)"><span class="lbl">Далі </span><span class="ic">&#9654;</span></button>
+  <select class="btn hidden" id="deckSel" title="Презентація"></select>
+  <button class="btn student-only" id="followBtn">Слідувати за вчителем</button>
+  <span class="student-only hidden" id="teacherAt"></span>
+  <button class="btn primary student-only hidden" id="toTeacher">До вчителя</button>
+</div>
+<div class="fab" id="fab">
+  <button class="fabbtn hidden" id="fsBtn" title="Повний екран">&#9974;</button>
+  <button class="fabbtn" id="panelBtn" title="Інструменти">&#9998;</button>
+</div>
+<div class="pop hidden" id="colorPop"></div>
+<div class="pop hidden" id="menuPop"><button class="btn teacher-only" id="menuLink">Посилання для учня</button></div>
+<div class="overlay hidden" id="expired">Сесія завершилась</div>
+<div class="toast hidden" id="toast"></div>
+<script src="/static/pdf.js"></script>
+<script src="/static/board.js"></script>
+</body>
+</html>

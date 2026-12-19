@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Дошка для уроку</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="landing">
+  <div class="card">
+    <h1>Дошка для уроку</h1>
+    <p>Завантажте презентацію PPTX, створіть сесію й надішліть учневі посилання. Разом пишіть і малюйте на слайдах у реальному часі. Реєстрація не потрібна, сесія діє 24 години.</p>
+    <label class="filebox" id="drop">
+      <input type="file" id="file" accept=".pptx">
+      <span id="fname">Оберіть файл .pptx або перетягніть його сюди</span>
+    </label>
+    <button class="btn primary" id="go" disabled>Створити сесію</button>
+    <div class="busy hidden" id="busy"><span class="spin"></span>Конвертуємо слайди… це може зайняти до хвилини</div>
+    <div class="err" id="err"></div>
+    <div class="recent hidden" id="recent"><h2>Мої сесії за останні 24 години</h2><ul id="recentList"></ul></div>
+  </div>
+</div>
+<script>
+(function(){
+  var file=null, $=function(i){return document.getElementById(i)};
+  function pick(f){
+    if(!f)return; file=f; $('fname').textContent=f.name; $('go').disabled=false; $('err').textContent='';
+  }
+  // Teacher's own sessions, kept only in this browser, so the teacher can return to a board after closing the tab.
+  var DAY=24*3600*1000;
+  function loadRecent(){try{return JSON.parse(localStorage.getItem('pb_recent')||'[]').filter(function(r){return Date.now()-r.t<DAY})}catch(e){return []}}
+  function saveRecent(r){var l=loadRecent();l.unshift(r);try{localStorage.setItem('pb_recent',JSON.stringify(l.slice(0,20)))}catch(e){}}
+  (function(){var l=loadRecent();if(!l.length)return;$('recent').classList.remove('hidden');
+    l.forEach(function(r){var li=document.createElement('li'),a=document.createElement('a');
+      a.href='/s/'+r.id+'#k='+r.k;a.textContent=r.name+' \u00b7 '+new Date(r.t).toLocaleString('uk-UA',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+      li.appendChild(a);$('recentList').appendChild(li);});})();
+  $('file').addEventListener('change',function(){pick(this.files[0])});
+  var drop=$('drop');
+  ['dragover','dragenter'].forEach(function(e){drop.addEventListener(e,function(ev){ev.preventDefault();drop.classList.add('drag')})});
+  ['dragleave','drop'].forEach(function(e){drop.addEventListener(e,function(ev){ev.preventDefault();drop.classList.remove('drag')})});
+  drop.addEventListener('drop',function(ev){var f=ev.dataTransfer.files[0];if(f)pick(f)});
+  $('go').addEventListener('click',function(){
+    if(!file)return;
+    $('go').disabled=true; $('busy').classList.remove('hidden'); $('err').textContent='';
+    fetch('/api/sessions',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Filename':encodeURIComponent(file.name)},body:file})
+      .then(function(r){return r.json().catch(function(){return {}}).then(function(j){return {ok:r.ok,j:j}})})
+      .then(function(x){
+        if(!x.ok||!x.j.id) throw new Error(x.j.error||'Не вдалося створити сесію');
+        saveRecent({id:x.j.id,k:x.j.teacherKey,name:file.name,t:Date.now()});
+        location.href='/s/'+x.j.id+'#k='+x.j.teacherKey;
+      })
+      .catch(function(e){
+        $('err').textContent=e.message||'Помилка з\u2019єднання';
+        $('busy').classList.add('hidden'); $('go').disabled=false;
+      });
+  });
+})();
+</script>
+</body>
+</html>
