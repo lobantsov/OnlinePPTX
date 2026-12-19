@@ -161,3 +161,11 @@ on success redirect to `/s/<id>#k=<teacherKey>`. Show error message from server.
   with `--no-install-recommends`, clean apt lists. `npm ci --omit=dev`. Run as non-root `node` user. `ENV DATA_DIR=/data`. EXPOSE 8080.
 - docker-compose.yml: service `app` (build ., ports `"8080:8080"`, volume `./data:/data`, env TUNNEL_METRICS_URL, restart unless-stopped);
   service `tunnel` (image `cloudflare/cloudflared:latest`, command `tunnel --no-autoupdate --metrics 0.0.0.0:2000 --url http://app:8080`, depends_on app, restart unless-stopped).
+
+## Changes after v1 (current behaviour; where this differs from the text above, this section wins)
+
+- **Authors:** a stroke's `author` is `"teacher"` or `"s-<10 hex>"`, one per student. The id is derived on the server from a random per-browser id sent as `c=` in the WebSocket URL, so reloads keep a student's notes and the raw id is never shared. Legacy `"student"` strokes are still rendered.
+- **Eraser:** a student's eraser only cuts their own layer. The teacher's eraser cuts every layer (the client replays teacher eraser strokes into all layers at their place in the stroke order). `undo` and `clear` act on the sender's own strokes only.
+- **`init`** also carries `author` and `colorIdx` (join order of the student, used to pick a default colour from an 8-colour palette; the teacher defaults to red).
+- **Session list / deletion:** `POST /api/my-sessions` with `[{id,k}]` returns the still-valid sessions for those keys. `DELETE /api/sessions/:id?key=<teacherKey>` removes the session and its files and sends `{t:"expired"}` to connected sockets.
+- **Conversion output** is copied (not renamed) into the data directory because `/tmp` and the data volume are different filesystems in Docker.
